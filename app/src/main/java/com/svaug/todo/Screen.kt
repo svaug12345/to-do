@@ -58,7 +58,7 @@ fun Screen(model: Model, activity: Activity) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()   // une suppression à la fois à l'écran
             val text = if (removed.size == 1) "Tâche supprimée" else "${removed.size} tâches supprimées"
-            val answer = snackbar.showSnackbar(text, actionLabel = "Annuler", duration = SnackbarDuration.Short)
+            val answer = snackbar.showSnackbar(text, actionLabel = "Annuler", duration = SnackbarDuration.Long)   // 10 secondes
             if (answer == SnackbarResult.ActionPerformed) model.restore(removed)
         }
     }

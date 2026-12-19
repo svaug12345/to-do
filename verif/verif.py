@@ -29,7 +29,7 @@ APK="app/build/outputs/apk/release/app-release.apk"
 def main():
     say(adb("install","-r",APK)); start(); shot("01-vide")
     field()
-    for t in ("Acheter du pain","Appeler le garage","Arroser les plantes"): typ(t); tap("Ajouter")
+    for t in ("Acheter du pain","Appeler le garage","Arroser les plantes"): typ(t); (sh("input tap 992 2180") if t.startswith("Arroser") else tap("Ajouter")); time.sleep(1)
     shot("02-clavier"); check("3 perso",bool(find("Perso (3)")))
     sh("input keyevent 4"); time.sleep(1)
     tap("Supprimer : Appeler le garage"); check("supprimee",not find("Appeler le garage")); shot("03-supprimee")
