@@ -22,14 +22,14 @@ object SV {
     val Line = Color(0xFF26393C)      // filets
     val Ink = Color(0xFFE6F1F1)       // texte
     val Muted = Color(0xFF9DB3B5)     // texte secondaire
-    val Teal = Color(0xFF3CC2B8)      // la couleur de la marque → liste Perso
+    val Teal = Color(0xFF3CC2B8)      // la couleur de la marque
     val Warm = Color(0xFFF3D9A4)      // crème → liste Pro
     val OnAccent = Color(0xFF062022)  // texte posé sur le teal ou le crème
     val TealSoft = Color(0xFF1C4245)  // bandeau de mise à jour
     val Danger = Color(0xFFFF8A80)    // suppression
 
     /** La couleur de la liste affichée : on sait d'un coup d'œil où on est. */
-    fun accent(pro: Boolean) = if (pro) Warm else Teal
+    fun accent(list: String) = if (list == PRO) Warm else Teal
 }
 
 @Composable
@@ -68,5 +68,5 @@ object Ic {
     val Plus by lazy { icon("M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z") }
     val Check by lazy { icon("M9,16.2L4.8,12l-1.4,1.4L9,19 21,7l-1.4,-1.4L9,16.2z") }
     val Close by lazy { icon("M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z") }
-    val Info by lazy { icon("M11,7h2v2h-2zM11,11h2v6h-2zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z") }
+    val More by lazy { icon("M12,8c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM12,16c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z") }
 }

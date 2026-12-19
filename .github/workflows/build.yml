@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     # Pas de nouvelle version quand on ne touche qu'à la documentation ou à ce fichier
-    paths-ignore: ["**.md", ".gitignore", ".github/**"]
+    paths-ignore: ["**.md", ".gitignore", ".github/**", "google/**"]
   workflow_dispatch:   # bouton « Run workflow » dans l'onglet Actions
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
           # Jusqu'à 3 essais si les serveurs de bibliothèques refusent GitHub un instant (erreur 429)
           for essai in 1 2 3; do
             if gradle testReleaseUnitTest assembleRelease 2>&1 | tee build.log; then exit 0; fi
-            if ! grep -q "status code 429\|Too Many Requests\|Connection reset\|Read timed out" build.log; then break; fi
+            if ! grep -q "Could not resolve\|status code 429\|Too Many Requests\|Connection reset\|Read timed out" build.log; then break; fi
             sleep 90
           done
           # Les erreurs sont remontées sur la page du build, sans avoir à ouvrir le journal

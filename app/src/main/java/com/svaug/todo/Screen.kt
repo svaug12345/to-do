@@ -1,27 +1,34 @@
 package com.svaug.todo
 
 import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -29,37 +36,44 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Tout l'écran : la date, les deux listes, les tâches, et la barre d'ajout en bas (à portée de pouce). */
+/** Les petites fenêtres qui peuvent s'ouvrir par-dessus la liste (une seule à la fois). */
+private enum class Window { NONE, NEW_LIST, RENAME_LIST, DELETE_LIST, SETTINGS }
+
+/** Tout l'écran : la date, les listes, les tâches, et la barre d'ajout en bas (à portée de pouce). */
 @Composable
 fun Screen(model: Model, activity: Activity) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val listState = rememberLazyListState()
-    var about by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberLazyListState()
+    var window by rememberSaveable { mutableStateOf(Window.NONE) }
     var editing by remember { mutableStateOf<Task?>(null) }
     // La date est relue à chaque retour dans l'appli : elle reste juste si l'appli est restée ouverte la nuit
     var today by remember { mutableStateOf(LocalDate.now()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { today = LocalDate.now() }
 
+    val list = model.current
     // Les tâches de la liste affichée : celles à faire d'abord, les terminées ensuite
-    val (done, todo) = model.tasks.filter { it.pro == model.pro }.partition { it.done }
+    val (done, todo) = model.state.tasks.filter { it.list == list }.partition { it.done }
 
-    fun delete(ids: Set<Long>) {
-        val removed = model.remove(ids)
-        if (removed.isEmpty()) return
+    fun delete(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val undo = model.remove(ids)
         scope.launch {
-            snackbar.currentSnackbarData?.dismiss()   // une suppression à la fois à l'écran
-            val text = if (removed.size == 1) "Tâche supprimée" else "${removed.size} tâches supprimées"
-            val answer = snackbar.showSnackbar(text, actionLabel = "Annuler", duration = SnackbarDuration.Long)   // 10 secondes
-            if (answer == SnackbarResult.ActionPerformed) model.restore(removed)
+            snackbar.currentSnackbarData?.dismiss()   // un seul message à la fois
+            val text = if (ids.size == 1) "Tâche supprimée" else "${ids.size} tâches supprimées"
+            // Long = 10 secondes pour changer d'avis
+            val answer = snackbar.showSnackbar(text, actionLabel = "Annuler", duration = SnackbarDuration.Long)
+            if (answer == SnackbarResult.ActionPerformed) model.undo(undo)
         }
     }
 
@@ -67,38 +81,41 @@ fun Screen(model: Model, activity: Activity) {
         containerColor = SV.Bg,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            Column(Modifier.statusBarsPadding().displayCutoutPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(dateText(today), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { about = true }) {
-                        Icon(Ic.Info, "À propos et mises à jour", tint = SV.Muted)
-                    }
+            Column(Modifier.statusBarsPadding().displayCutoutPadding()) {
+                Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (list == DAY) dateText(today) else list, Modifier.weight(1f),
+                        style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Menu(model, activity, hasTasks = todo.isNotEmpty() || done.isNotEmpty(), hasDone = done.isNotEmpty(),
+                        onReset = { delete((todo + done).map { it.id }.toSet()) }, onOpen = { window = it })
                 }
-                Spacer(Modifier.height(8.dp))
-                ListSwitch(model)
-                model.newVersion?.let { UpdateBanner(it) { Updates.install(activity, model) } }
+                ListChips(model) { window = Window.NEW_LIST }
+                model.newVersion?.let { v ->
+                    Box(Modifier.padding(horizontal = 16.dp)) { UpdateBanner(v) { Updates.install(activity, model) } }
+                }
                 Spacer(Modifier.height(8.dp))
             }
         },
         bottomBar = {
-            AddBar(model.pro) { text ->
-                val count = model.add(text, model.pro)
+            AddBar(model) { text ->
+                val count = model.add(text, list)
                 // Montrer la dernière tâche ajoutée, même si la liste est longue
-                if (count > 0) scope.launch { listState.animateScrollToItem(todo.size + count - 1) }
+                if (count > 0) scope.launch { scroll.animateScrollToItem(todo.size + count - 1) }
             }
         },
     ) { inner ->
         if (todo.isEmpty() && done.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(inner).padding(32.dp), Alignment.Center) {
                 Text(
-                    if (model.pro) "Aucune tâche pro.\nAjoute la première juste en dessous."
-                    else "Rien à faire pour l'instant.\nAjoute ta première tâche juste en dessous.",
+                    if (list == DAY) "Rien à faire aujourd'hui.\nAjoute une tâche juste en dessous."
+                    else "Cette liste est vide.\nAjoute une tâche juste en dessous.",
                     color = SV.Muted, textAlign = TextAlign.Center,
                 )
             }
         } else {
             LazyColumn(
-                Modifier.fillMaxSize().padding(inner), listState,
+                Modifier.fillMaxSize().padding(inner), scroll,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -111,7 +128,7 @@ fun Screen(model: Model, activity: Activity) {
                             if (done.size == 1) "1 terminée" else "${done.size} terminées",
                             color = SV.Muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { delete(done.map { it.id }.toSet()) }) { Text("Tout effacer", color = SV.accent(model.pro)) }
+                        TextButton(onClick = { delete(done.map { it.id }.toSet()) }) { Text("Effacer les terminées", color = SV.accent(list)) }
                     }
                 }
                 items(done, key = { it.id }) { task ->
@@ -121,33 +138,101 @@ fun Screen(model: Model, activity: Activity) {
         }
     }
 
-    editing?.let { EditDialog(it, onClose = { editing = null }) { text, pro -> model.edit(it.id, text, pro) } }
+    editing?.let { task -> EditDialog(model, task) { editing = null } }
     model.shared?.let { SharedDialog(it, model) }
-    if (about) AboutSheet(model, activity) { about = false }
+    val close = { window = Window.NONE }
+    when (window) {
+        Window.NONE -> {}
+        Window.NEW_LIST -> NameDialog("Nouvelle liste", "", "Créer", model, close) { model.addList(it) }
+        Window.RENAME_LIST -> NameDialog("Renommer la liste", list, "Renommer", model, close) { model.renameList(list, it) }
+        Window.DELETE_LIST -> AlertDialog(
+            onDismissRequest = close,
+            title = { Text("Supprimer « $list » ?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                val n = todo.size + done.size
+                Text(if (n == 0) "Cette liste est vide." else if (n == 1) "Sa tâche sera supprimée aussi." else "Ses $n tâches seront supprimées aussi.")
+            },
+            confirmButton = { TextButton({ model.deleteList(list); close() }) { Text("Supprimer la liste", color = SV.Danger) } },
+            dismissButton = { TextButton(close) { Text("Annuler", color = SV.Muted) } },
+        )
+        Window.SETTINGS -> SettingsSheet(model, activity, close)
+    }
 }
 
 /** « Samedi 19 décembre » */
 private fun dateText(date: LocalDate) =
     date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)).replaceFirstChar { it.uppercase() }
 
-/** Le choix Perso / Pro, avec le nombre de tâches qui restent dans chaque liste. */
+/** Le menu ⋮ : ce qui concerne la liste affichée, puis le reste de l'appli. C'est la seule porte vers la liste Pro. */
 @Composable
-private fun ListSwitch(model: Model) {
-    Row(Modifier.fillMaxWidth().clip(CircleShape).background(SV.Surface).padding(4.dp).selectableGroup()) {
-        listOf(false, true).forEach { pro ->
-            val selected = model.pro == pro
-            val left = model.tasks.count { it.pro == pro && !it.done }
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
-                    .background(if (selected) SV.accent(pro) else Color.Transparent)
-                    .selectable(selected, role = Role.Tab) { model.show(pro) },
-                Alignment.Center,
-            ) {
-                Text(
-                    (if (pro) "Pro" else "Perso") + if (left > 0) " ($left)" else "",
-                    style = MaterialTheme.typography.labelLarge, color = if (selected) SV.OnAccent else SV.Muted,
-                )
+private fun Menu(model: Model, activity: Activity, hasTasks: Boolean, hasDone: Boolean, onReset: () -> Unit, onOpen: (Window) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val list = model.current
+    Box {
+        IconButton({ open = true }) { Icon(Ic.More, "Menu", tint = SV.Muted) }
+        DropdownMenu(open, { open = false }, containerColor = SV.Line) {
+            @Composable
+            fun Entry(text: String, enabled: Boolean = true, color: Color = SV.Ink, action: () -> Unit) =
+                DropdownMenuItem({ Text(text, color = if (enabled) color else SV.Muted) }, { open = false; action() }, enabled = enabled)
+
+            Entry("Remettre la liste à zéro", enabled = hasTasks, action = onReset)
+            if (hasDone) Entry("Tout décocher") { model.uncheckAll(list) }
+            if (list != DAY && list != PRO) {
+                Entry("Renommer la liste") { onOpen(Window.RENAME_LIST) }
+                Entry("Supprimer la liste", color = SV.Danger) { onOpen(Window.DELETE_LIST) }
             }
+            HorizontalDivider(color = SV.Muted.copy(alpha = 0.3f))
+            if (list == PRO) Entry("Fermer la liste Pro") { model.show(DAY) } else Entry("Ouvrir la liste Pro") { model.show(PRO) }
+            Entry("Poser le widget") {
+                // Android affiche sa propre fenêtre pour placer le widget sur l'écran d'accueil
+                val manager = AppWidgetManager.getInstance(activity)
+                if (manager.isRequestPinAppWidgetSupported)
+                    manager.requestPinAppWidget(ComponentName(activity, ToDoWidgetReceiver::class.java), null, null)
+            }
+            Entry("Réglages") { onOpen(Window.SETTINGS) }
+        }
+    }
+}
+
+/**
+ * Les listes, avec le nombre de tâches qui restent. « Pro » n'apparaît que pendant qu'on l'a ouverte.
+ */
+@Composable
+private fun ListChips(model: Model, onNew: () -> Unit) {
+    val names = listOf(DAY) + model.state.lists + if (model.current == PRO) listOf(PRO) else emptyList()
+    val scroll = rememberLazyListState()
+    LaunchedEffect(model.current) { names.indexOf(model.current).let { if (it >= 0) scroll.animateScrollToItem(it) } }
+    LazyRow(state = scroll, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(names, key = { it }) { name ->
+            val left = model.state.tasks.count { it.list == name && !it.done }
+            Chip(if (left > 0) "$name ($left)" else name, name, model.current == name) { model.show(name) }
+        }
+        item(key = "+") {
+            Box(
+                Modifier.height(48.dp).clip(CircleShape).border(1.dp, SV.Line, CircleShape).clickable(onClick = onNew).padding(horizontal = 16.dp),
+                Alignment.Center,
+            ) { Text("+ Liste", color = SV.Muted, style = MaterialTheme.typography.labelLarge) }
+        }
+    }
+}
+
+/** Une pastille de liste : pleine quand elle est choisie. */
+@Composable
+private fun Chip(text: String, list: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 48.dp).clip(CircleShape).background(if (selected) SV.accent(list) else SV.Surface)
+            .selectable(selected, role = Role.Tab, onClick = onClick).padding(horizontal = 18.dp),
+        Alignment.Center,
+    ) { Text(text, color = if (selected) SV.OnAccent else SV.Muted, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+}
+
+/** Choisir une liste dans une fenêtre (modifier une tâche, recevoir un partage). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ListChoice(model: Model, chosen: String, onChoose: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        (listOf(DAY) + model.state.lists + PRO).forEach { name ->
+            Box(Modifier.border(1.dp, SV.Line, CircleShape)) { Chip(name, name, chosen == name) { onChoose(name) } }
         }
     }
 }
@@ -187,7 +272,7 @@ private fun TaskRow(task: Task, modifier: Modifier, onToggle: () -> Unit, onEdit
     ) {
         Surface(color = SV.Surface, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                val accent = SV.accent(task.pro)
+                val accent = SV.accent(task.list)
                 // Zone tactile de 48 dp (taille d'un doigt), rond dessiné de 26 dp
                 Box(
                     Modifier.size(48.dp).clip(CircleShape)
@@ -216,12 +301,24 @@ private fun TaskRow(task: Task, modifier: Modifier, onToggle: () -> Unit, onEdit
 
 /** La barre du bas. Elle remonte avec le clavier et garde le curseur : on enchaîne les tâches sans la retoucher. */
 @Composable
-private fun AddBar(pro: Boolean, onAdd: (String) -> Unit) {
+private fun AddBar(model: Model, onAdd: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val list = model.current
     fun send() {
         if (text.isBlank()) return
         onAdd(text)
         text = ""
+    }
+    // Arrivée par le « + » du widget : curseur en place et clavier ouvert
+    LaunchedEffect(model.wantsKeyboard) {
+        if (model.wantsKeyboard) {
+            delay(300)   // laisser l'écran s'afficher, sinon Android ignore la demande de clavier
+            focus.requestFocus()
+            keyboard?.show()
+            model.wantsKeyboard = false
+        }
     }
     Row(
         Modifier.background(SV.Bg)
@@ -230,56 +327,74 @@ private fun AddBar(pro: Boolean, onAdd: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
-            text, { text = it }, Modifier.weight(1f),
-            placeholder = { Text(if (pro) "Nouvelle tâche pro" else "Nouvelle tâche perso") },
+            text, { text = it }, Modifier.weight(1f).focusRequester(focus),
+            placeholder = { Text("Nouvelle tâche") },
             // Plusieurs lignes permises : coller une liste crée une tâche par ligne
             maxLines = 4, shape = MaterialTheme.shapes.large,
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { send() }),
-            colors = fieldColors(pro),
+            colors = fieldColors(list),
         )
         Spacer(Modifier.width(10.dp))
         FilledIconButton(
             { send() }, Modifier.size(56.dp), enabled = text.isNotBlank(),
             colors = IconButtonDefaults.filledIconButtonColors(
-                SV.accent(pro), SV.OnAccent, disabledContainerColor = SV.Surface, disabledContentColor = SV.Muted,
+                SV.accent(list), SV.OnAccent, disabledContainerColor = SV.Surface, disabledContentColor = SV.Muted,
             ),
         ) { Icon(Ic.Plus, "Ajouter") }
     }
 }
 
 @Composable
-private fun fieldColors(pro: Boolean) = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = SV.accent(pro), cursorColor = SV.accent(pro),
+private fun fieldColors(list: String = DAY) = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = SV.accent(list), cursorColor = SV.accent(list),
     focusedContainerColor = SV.Surface, unfocusedContainerColor = SV.Surface,
 )
 
 /** Modifier le texte d'une tâche, ou la changer de liste. */
 @Composable
-private fun EditDialog(task: Task, onClose: () -> Unit, onSave: (String, Boolean) -> Unit) {
+private fun EditDialog(model: Model, task: Task, onClose: () -> Unit) {
     var text by remember { mutableStateOf(task.text) }
-    var pro by remember { mutableStateOf(task.pro) }
+    var list by remember { mutableStateOf(task.list) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Modifier la tâche", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     text, { text = it }, Modifier.fillMaxWidth(), maxLines = 6, shape = MaterialTheme.shapes.medium,
-                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences), colors = fieldColors(pro),
+                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences), colors = fieldColors(list),
                 )
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                        .toggleable(pro, role = Role.Switch) { pro = it }.padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Tâche pro", Modifier.weight(1f), color = SV.Ink)
-                    Switch(pro, null, colors = SwitchDefaults.colors(checkedTrackColor = SV.Warm, checkedThumbColor = SV.OnAccent))
-                }
+                Spacer(Modifier.height(16.dp))
+                ListChoice(model, list) { list = it }
             }
         },
-        confirmButton = { TextButton({ onSave(text, pro); onClose() }, enabled = text.isNotBlank()) { Text("Enregistrer") } },
+        confirmButton = { TextButton({ model.edit(task, text, list); onClose() }, enabled = text.isNotBlank()) { Text("Enregistrer") } },
+        dismissButton = { TextButton(onClose) { Text("Annuler", color = SV.Muted) } },
+    )
+}
+
+/** Donner un nom à une liste (création ou changement de nom). */
+@Composable
+private fun NameDialog(title: String, initial: String, action: String, model: Model, onClose: () -> Unit, onOk: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(initial) }
+    // Deux listes ne peuvent pas avoir le même nom (changer juste les majuscules reste possible)
+    val taken = name.isNotBlank() && model.state.find(name) != null && !name.trim().equals(initial, ignoreCase = true)
+    val ok = name.isNotBlank() && !taken
+    fun validate() { if (ok) { onOk(name); onClose() } }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            OutlinedTextField(
+                name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, shape = MaterialTheme.shapes.medium,
+                placeholder = { Text("Valise, courses, travaux…") },
+                isError = taken, supportingText = if (taken) ({ Text("Cette liste existe déjà.") }) else null,
+                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { validate() }), colors = fieldColors(),
+            )
+        },
+        confirmButton = { TextButton({ validate() }, enabled = ok) { Text(action) } },
         dismissButton = { TextButton(onClose) { Text("Annuler", color = SV.Muted) } },
     )
 }
@@ -288,41 +403,35 @@ private fun EditDialog(task: Task, onClose: () -> Unit, onSave: (String, Boolean
 @Composable
 private fun SharedDialog(text: String, model: Model) {
     val lines = Tasks.parse(text)
-    fun choose(pro: Boolean) {
-        model.add(text, pro)
-        model.show(pro)
-        model.shared = null
-    }
+    var list by remember { mutableStateOf(DAY) }
     AlertDialog(
         onDismissRequest = { model.shared = null },
         title = {
             Text(if (lines.size == 1) "Ajouter cette tâche" else "Ajouter ces ${lines.size} tâches", style = MaterialTheme.typography.titleLarge)
         },
         text = {
-            LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(lines) { Text(it, color = SV.Ink) }
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(false, true).forEach { pro ->
-                    Button({ choose(pro) }, colors = ButtonDefaults.buttonColors(SV.accent(pro), SV.OnAccent)) { Text(if (pro) "Pro" else "Perso") }
+            Column {
+                LazyColumn(Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(lines) { Text(it, color = SV.Ink) }
                 }
+                Spacer(Modifier.height(16.dp))
+                ListChoice(model, list) { list = it }
             }
         },
+        confirmButton = { TextButton({ model.add(text, list); model.show(list); model.shared = null }) { Text("Ajouter") } },
         dismissButton = { TextButton({ model.shared = null }) { Text("Annuler", color = SV.Muted) } },
     )
 }
 
-/** Le panneau « À propos » : version installée et recherche de mise à jour. */
+/** Les réglages : mise à jour et Google Sheet. */
 @Composable
-private fun AboutSheet(model: Model, activity: Activity, onClose: () -> Unit) {
-    ModalBottomSheet(onClose, containerColor = SV.Surface) {
-        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
-            Text("To Do", style = MaterialTheme.typography.titleLarge)
+private fun SettingsSheet(model: Model, activity: Activity, onClose: () -> Unit) {
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = SV.Surface) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
+            Text("Mises à jour", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(4.dp))
-            Text(model.updateState ?: "Version ${BuildConfig.VERSION_NAME} installée.", color = SV.Muted)
-            Spacer(Modifier.height(16.dp))
+            Text(model.updateMessage ?: "Version ${BuildConfig.VERSION_NAME} installée.", color = SV.Muted)
+            Spacer(Modifier.height(12.dp))
             if (model.newVersion != null) {
                 Button({ Updates.install(activity, model) }, Modifier.fillMaxWidth()) { Text("Télécharger la version ${model.newVersion}") }
                 Spacer(Modifier.height(8.dp))
@@ -330,13 +439,28 @@ private fun AboutSheet(model: Model, activity: Activity, onClose: () -> Unit) {
             } else {
                 Button({ Updates.check(activity, model) }, Modifier.fillMaxWidth()) { Text("Chercher une mise à jour") }
             }
-            Spacer(Modifier.height(24.dp))
-            Text("Ajouter plusieurs tâches d'un coup", style = MaterialTheme.typography.labelLarge)
+
+            Spacer(Modifier.height(28.dp))
+            Text("Google Sheet", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(4.dp))
-            Text(
-                "Partage une liste vers To Do depuis une autre appli, ou colle-la dans la barre du bas : chaque ligne devient une tâche.",
-                color = SV.Muted, style = MaterialTheme.typography.bodyMedium,
-            )
+            if (model.url == null) {
+                var address by rememberSaveable { mutableStateOf("") }
+                val found = Sync.findAddress(address)
+                Text("Connecte l'appli à ton classeur « To Do » pour que Claude puisse lire et compléter tes listes.", color = SV.Muted)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    address, { address = it }, Modifier.fillMaxWidth(), maxLines = 3, shape = MaterialTheme.shapes.medium,
+                    label = { Text("Adresse du script Google") }, isError = address.isNotBlank() && found == null,
+                    supportingText = { Text("Elle commence par https://script.google.com/macros/s/ et finit par /exec") }, colors = fieldColors(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Button({ found?.let { model.connect(it) } }, Modifier.fillMaxWidth(), enabled = found != null) { Text("Connecter") }
+            } else {
+                Text(model.syncMessage ?: "Connecté.", color = SV.Muted)
+                Spacer(Modifier.height(12.dp))
+                Button({ model.syncMessage = "Synchronisation en cours…"; Sync.soon(activity) }, Modifier.fillMaxWidth()) { Text("Synchroniser maintenant") }
+                TextButton({ model.disconnect() }, Modifier.fillMaxWidth()) { Text("Déconnecter", color = SV.Muted) }
+            }
         }
     }
 }

@@ -3,37 +3,83 @@ package com.svaug.todo
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Une tâche. `pro` dit dans quelle liste elle se trouve : vrai = Pro, faux = Perso. */
-data class Task(val id: Long, val text: String, val pro: Boolean, val done: Boolean = false)
+/** La liste principale, toujours là. */
+const val DAY = "Du jour"
 
-/** Une tâche supprimée, avec sa place dans la liste : c'est ce qui permet le bouton « Annuler ». */
-data class Removed(val index: Int, val task: Task)
+/** La liste du travail : elle existe toujours, mais l'écran ne la montre que si on l'ouvre. */
+const val PRO = "Pro"
 
-/**
- * Le rangement des tâches, sans rien d'Android dedans : de simples fonctions qui prennent du texte ou une liste
- * et en rendent une nouvelle. C'est ce qui permet de les tester automatiquement (voir TasksTest.kt).
- */
+data class Task(val id: String, val list: String, val text: String, val done: Boolean = false)
+
+/** Tout le contenu de l'appli : les listes spécifiques (sans « Du jour » ni « Pro ») et les tâches. */
+data class State(val lists: List<String> = emptyList(), val tasks: List<Task> = emptyList()) {
+
+    /** « du jour » et « Du jour » désignent la même liste. Rend null si la liste n'existe pas. */
+    fun find(name: String) = (listOf(DAY, PRO) + lists).find { it.equals(name.trim(), ignoreCase = true) }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("lists", JSONArray(lists))
+        .put("tasks", JSONArray().also { a ->
+            tasks.forEach { a.put(JSONObject().put("id", it.id).put("list", it.list).put("text", it.text).put("done", it.done)) }
+        })
+
+    /**
+     * Applique une modification et rend le nouvel état. Les modifications (« ops ») sont de petits messages JSON, les
+     * mêmes que ceux envoyés au Google Sheet : le script google/Code.gs suit exactement les mêmes règles.
+     */
+    fun apply(op: JSONObject): State {
+        val id = op.optString("id")
+        val list = op.optString("list")
+        return when (op.getString("op")) {
+            "add" -> {
+                if (tasks.any { it.id == id }) return this
+                val with = addList(list)
+                val task = Task(id, with.find(list) ?: DAY, op.getString("text"), op.optBoolean("done"))
+                // « before » : se placer juste avant cette tâche (sert à annuler une suppression)
+                val at = tasks.indexOfFirst { it.id == op.optString("before") }
+                with.copy(tasks = tasks.toMutableList().apply { add(if (at >= 0) at else size, task) })
+            }
+            "set" -> {
+                val with = if (op.has("list")) addList(list) else this
+                with.copy(tasks = tasks.map { t ->
+                    if (t.id != id) t else t.copy(
+                        text = op.optString("text", t.text),
+                        done = op.optBoolean("done", t.done),
+                        list = if (op.has("list")) with.find(list) ?: DAY else t.list,
+                    )
+                })
+            }
+            "del" -> copy(tasks = tasks.filterNot { it.id == id })
+            "addList" -> addList(list)
+            "renameList" -> {
+                val to = op.getString("to")
+                fun new(name: String) = if (name.equals(list, true)) to else name
+                State(lists.map(::new), tasks.map { it.copy(list = new(it.list)) })
+            }
+            "delList" -> State(lists.filterNot { it.equals(list, true) }, tasks.filterNot { it.list.equals(list, true) })
+            else -> this
+        }
+    }
+
+    private fun addList(name: String) = if (name.isBlank() || find(name) != null) this else copy(lists = lists + name.trim())
+
+    companion object {
+        fun fromJson(o: JSONObject): State {
+            val lists = o.getJSONArray("lists")
+            val tasks = o.getJSONArray("tasks")
+            return State(
+                (0 until lists.length()).map { lists.getString(it) },
+                (0 until tasks.length()).map { i ->
+                    val t = tasks.getJSONObject(i)
+                    Task(t.getString("id"), t.getString("list"), t.getString("text"), t.optBoolean("done"))
+                },
+            )
+        }
+    }
+}
+
+/** Des règles toutes simples, sans rien d'Android dedans : c'est ce qui permet de les tester (TasksTest.kt). */
 object Tasks {
-
-    // ------------------------------------------------ enregistrement (format JSON, lisible par un humain)
-
-    fun toJson(tasks: List<Task>): String {
-        val array = JSONArray()
-        tasks.forEach {
-            array.put(JSONObject().put("id", it.id).put("text", it.text).put("pro", it.pro).put("done", it.done))
-        }
-        return array.toString()
-    }
-
-    fun fromJson(json: String): List<Task> {
-        val array = JSONArray(json)
-        return (0 until array.length()).map { i ->
-            val o = array.getJSONObject(i)
-            Task(o.getLong("id"), o.getString("text"), o.optBoolean("pro"), o.optBoolean("done"))
-        }
-    }
-
-    // ------------------------------------------------ texte collé ou partagé → tâches
 
     // Ce qu'on retire en début de ligne : « - », « • », « 1. », « 2) », « [ ] », « ☐ »…
     private val bullet = Regex("""^\s*(?:[-*•–—]\s+|\d{1,2}[.)]\s+)?(?:\[[ xX]?]\s*|[☐☑✅]\s*)?""")
@@ -50,22 +96,21 @@ object Tasks {
             .filter { it.isNotEmpty() }
     }
 
-    // ------------------------------------------------ suppression et annulation
-
-    /** Retire les tâches choisies ; rend la nouvelle liste et de quoi revenir en arrière. */
-    fun remove(tasks: List<Task>, ids: Set<Long>): Pair<List<Task>, List<Removed>> {
-        val removed = tasks.mapIndexedNotNull { i, t -> if (t.id in ids) Removed(i, t) else null }
-        return tasks.filterNot { it.id in ids } to removed
+    /**
+     * Prépare l'annulation d'une suppression : les ops qui remettent chaque tâche à sa place.
+     * `before` est la liste complète d'avant ; chaque tâche reçoit un nouvel identifiant, donné par `newId`
+     * (sinon l'écran se souviendrait que la ligne avait été glissée hors de vue).
+     */
+    fun undo(before: List<Task>, removed: Set<String>, newId: () -> String): List<JSONObject> {
+        val ids = removed.associateWith { newId() }
+        // De la dernière à la première : la tâche suivante est ainsi toujours déjà en place
+        return before.indices.reversed().filter { before[it].id in removed }.map { i ->
+            val t = before[i]
+            val next = before.getOrNull(i + 1)?.id
+            JSONObject().put("op", "add").put("id", ids[t.id]).put("list", t.list).put("text", t.text).put("done", t.done)
+                .put("before", next?.let { ids[it] ?: it } ?: "")
+        }
     }
-
-    /** Remet les tâches supprimées à leur place (ou à la fin si la liste a raccourci entre-temps). */
-    fun restore(tasks: List<Task>, removed: List<Removed>): List<Task> {
-        val list = tasks.toMutableList()
-        removed.sortedBy { it.index }.forEach { list.add(it.index.coerceAtMost(list.size), it.task) }
-        return list
-    }
-
-    // ------------------------------------------------ numéros de version
 
     /** Vrai si `latest` est plus récent que `mine`. On compare nombre par nombre : 1.10.0 est après 1.9.0. */
     fun isNewer(latest: String, mine: String): Boolean {

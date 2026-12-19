@@ -31,7 +31,7 @@ object Updates {
     }
 
     fun check(act: Activity, model: Model, quiet: Boolean = false) {
-        if (!quiet) model.updateState = "Recherche en cours…"
+        if (!quiet) model.updateMessage = "Recherche en cours…"
         // Android interdit le réseau sur le fil principal (il dessine l'écran) : on travaille sur un fil à part
         Thread {
             val mine = BuildConfig.VERSION_NAME
@@ -47,7 +47,7 @@ object Updates {
             // Retour sur le fil principal pour toucher à l'écran
             act.runOnUiThread {
                 latest?.let { model.newVersion = if (Tasks.isNewer(it, mine)) it else null }
-                if (!quiet) model.updateState = message
+                if (!quiet) model.updateMessage = message
             }
         }.start()
     }
@@ -69,7 +69,7 @@ object Updates {
         try {
             act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(APK)))
         } catch (e: Exception) {
-            model.updateState = "Aucun navigateur trouvé pour télécharger la mise à jour."
+            model.updateMessage = "Aucun navigateur trouvé pour télécharger la mise à jour."
         }
     }
 }
