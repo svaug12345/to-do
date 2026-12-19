@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#FF0E1A1C</color>
+    <!-- Ne sert qu'au tout premier instant (fond sombre pendant l'ouverture). Le reste est dans Theme.kt. -->
+    <style name="Theme.ToDo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+</resources>

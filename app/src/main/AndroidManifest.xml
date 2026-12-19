@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Seule permission : demander à GitHub s'il existe une version plus récente.
+         Les tâches, elles, ne quittent jamais l'appli. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- allowBackup : la sauvegarde Google du téléphone garde les tâches en cas de changement d'appareil -->
+    <application
+        android:name=".App"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.ToDo">
+
+        <!-- singleTask : un seul écran To Do ouvert, même quand on y arrive par « Partager » -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Fait apparaître To Do dans le menu « Partager » du téléphone, pour du texte -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
