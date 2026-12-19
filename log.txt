@@ -1,0 +1,16 @@
+Performing Streamed Install
+Success
+
+OK   bandeau
+    topResumedActivity=ActivityRecord{2581682 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity t9}
+      state=RESUMED delayedResume=false finishing=false
+
+-rw-r--r-- 1 runner runner 8306486 Dec 19 10:18 /tmp/ToDo.apk
+
+Performing Streamed Install
+Success
+
+OK   version
+OK   tache gardee
+OK   plus de bandeau
+OK   a jour
