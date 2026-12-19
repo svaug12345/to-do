@@ -32,7 +32,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
-            node verif/pont.js >/dev/null 2>&1 & python3 verif/verif.py; pkill -f verif/pont.js; true
+            timeout 1200 node verif/pont.js >/dev/null 2>&1 & timeout 1100 python3 verif/verif.py; killall node; true
       - name: Captures
         if: always()
         run: |

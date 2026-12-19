@@ -66,8 +66,8 @@ fun Screen(model: Model, activity: Activity) {
     val (done, todo) = model.state.tasks.filter { it.list == list }.partition { it.done }
 
     fun delete(ids: Set<String>) {
-        if (ids.isEmpty()) return
         val undo = model.remove(ids)
+        if (undo.isEmpty()) return   // déjà supprimées : Android signale parfois deux fois le même glissement
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()   // un seul message à la fois
             val text = if (ids.size == 1) "Tâche supprimée" else "${ids.size} tâches supprimées"

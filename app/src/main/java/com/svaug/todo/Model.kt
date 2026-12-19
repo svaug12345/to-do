@@ -122,7 +122,7 @@ class Model(private val context: Context) {
     /** Supprime des tâches, et rend de quoi annuler. */
     fun remove(ids: Set<String>): List<JSONObject> {
         val undo = Tasks.undo(state.tasks, ids, ::newId)
-        act(ids.map { op("del", "id" to it) })
+        if (undo.isNotEmpty()) act(ids.map { op("del", "id" to it) })
         return undo
     }
 
