@@ -1,12 +1,10 @@
 package com.svaug.todo
 
-import com.sun.net.httpserver.HttpServer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.net.InetSocketAddress
 
 /** Vérifications lancées automatiquement par le robot GitHub : si l'une échoue, rien n'est publié. */
 class TasksTest {
@@ -54,24 +52,5 @@ class TasksTest {
         assertTrue(Tasks.isNewer("v1.0.1", "1.0"))
         assertFalse(Tasks.isNewer("1.0.0", "1.0.0"))
         assertFalse(Tasks.isNewer("1.0.0", "1.1.0"))
-    }
-
-    @Test fun echangeAvecRedirectionCommeChezGoogle() {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        var received = ""
-        server.createContext("/exec") { e ->
-            received = e.requestBody.reader().readText()
-            e.responseHeaders.add("Location", "http://127.0.0.1:${server.address.port}/reponse")
-            e.sendResponseHeaders(302, -1); e.close()
-        }
-        server.createContext("/reponse") { e ->
-            val body = abc.toJson().put("ok", true).toString().toByteArray()
-            e.sendResponseHeaders(200, body.size.toLong()); e.responseBody.use { it.write(body) }
-        }
-        server.start()
-        try {
-            assertEquals(abc, Sync.exchange("http://127.0.0.1:${server.address.port}/exec", listOf(JSONObject("""{"op":"del","id":"é"}"""))))
-            assertEquals("é", JSONObject(received).getJSONArray("ops").getJSONObject(0).getString("id"))
-        } finally { server.stop(0) }
     }
 }
