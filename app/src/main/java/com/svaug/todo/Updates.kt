@@ -3,7 +3,6 @@ package com.svaug.todo
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -15,7 +14,11 @@ import java.net.URL
  * Différence avec Hue : la recherche se fait aussi toute seule, à l'ouverture de l'appli.
  */
 object Updates {
-    private const val LATEST = "https://api.github.com/repos/svaug12345/to-do/releases/latest"
+    /**
+     * La page « dernière version » : GitHub répond par une redirection vers « …/releases/tag/v1.2.0 », où on lit le numéro.
+     * (Son API officielle est limitée à 60 questions par heure et par adresse Internet, souvent partagée en 4G.)
+     */
+    private const val LATEST = "https://github.com/svaug12345/to-do/releases/latest"
 
     /** Lien fixe : GitHub renvoie toujours vers le fichier de la dernière version. */
     private const val APK = "https://github.com/svaug12345/to-do/releases/latest/download/ToDo.apk"
@@ -56,9 +59,11 @@ object Updates {
         val connection = URL(LATEST).openConnection() as HttpURLConnection
         connection.connectTimeout = 8000
         connection.readTimeout = 8000
+        connection.instanceFollowRedirects = false   // seule l'adresse de destination nous intéresse
+        connection.requestMethod = "HEAD"            // et pas le contenu de la page
         try {
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            return JSONObject(body).getString("tag_name").removePrefix("v")   // « v1.2.0 » → « 1.2.0 »
+            val target = connection.getHeaderField("Location") ?: error("réponse inattendue")
+            return target.substringAfter("/tag/v", "").ifEmpty { error("aucune version publiée") }
         } finally {
             connection.disconnect()
         }

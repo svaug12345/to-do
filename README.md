@@ -43,4 +43,5 @@ Le classeur « To Do » est dans Google Drive. À faire une fois :
 | `Theme.kt` | Couleurs de la charte SV et icônes |
 
 ## Versions
+- **1.0.1** (19 déc. 2026) : recherche de mise à jour plus fiable en 4G.
 - **1.0.0** (19 déc. 2026) : première version.
