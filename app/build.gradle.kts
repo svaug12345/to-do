@@ -14,8 +14,8 @@ android {
         targetSdk = 36
         // ⚠️ À augmenter à CHAQUE mise à jour (versionCode +1, versionName au choix) :
         // c'est en comparant versionName au dernier numéro publié sur GitHub que l'appli détecte une nouveauté.
-        versionCode = 1 // test
-        versionName = "0.9.0"
+        versionCode = 1
+        versionName = "1.0.0"
     }
 
     // Clé de signature fixe : indispensable pour installer une mise à jour
