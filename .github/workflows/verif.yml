@@ -1,5 +1,6 @@
 name: Verif emulateur
 on: { push: { branches: [verif] } }
+concurrency: { group: verif, cancel-in-progress: true }
 permissions: { contents: write }
 jobs:
   verif:
@@ -31,7 +32,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
-            node verif/pont.js & python3 verif/verif.py
+            node verif/pont.js >/dev/null 2>&1 & python3 verif/verif.py; pkill -f verif/pont.js; true
       - name: Captures
         if: always()
         run: |
